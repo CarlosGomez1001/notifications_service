@@ -649,6 +649,27 @@ Ya no es un ejemplo: están implementados en `controllers/NotificacionesControll
 | `POST /notificaciones/enviar` | `{ recipientId, title, message, module?, metadata? }` → cualquier empleado **del mismo tenant**. `tenant` y remitente salen de la sesión |
 | `GET /notificaciones/getTenants` | Lista de clientes `[{ IdEmpresa, BaseDatos }]` (tabla maestra `Empresa`) para armar el selector de destinos. Solo soporte |
 | `POST /notificaciones/broadcast` | `{ title, message, scope, tenants?, module?, metadata? }`. `scope`: `"tenant"` (mi cliente), `"tenants"` (los de `tenants`, 1 o varios) o `"all"` (todos). **Solo soporte** (`NOTIFICATIONS_BROADCAST_GLOBAL_USERS`, entradas `tenant:Usuario`). El broadcast de gerentes (`NOTIFICATIONS_BROADCAST_USERS`) está **en pausa** |
+| `POST /notificaciones/externo/enviar` | **Sin sesión de usuario** (aplicaciones internas). `Authorization: Bearer <token de microservicio>`. Body `{ recipientId, title, message, module?, type?, senderId?, metadata? }`; `type` ∈ `system` (default), `reminder`, `alert`. El cliente sale del token |
+| `POST /notificaciones/externo/broadcast` | **Sin sesión de usuario**. Mismo token. Body `{ title, message, module?, type?, metadata? }`; solo al cliente del token (`scope` distinto de `"tenant"` → 403) |
+
+#### Token de microservicio (aplicaciones internas)
+
+Implementado en `services/Notificaciones/NotificacionesExternasService.php`. La aplicación lee el token del cliente
+(`SELECT Token FROM paraPreferencias2` en la BD de ese cliente) y lo manda en `Authorization: Bearer`. El backend:
+
+1. Verifica firma y vigencia del JWT con `SEC_KEY_TOKEN`.
+2. Toma el cliente del claim `database` (nunca del body).
+3. Exige que el token sea **igual** al guardado en `paraPreferencias2.Token` de esa BD: si se regenera, el anterior deja de servir.
+
+```bash
+curl -X POST https://<backend>/index.php/notificaciones/externo/enviar \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"recipientId":15,"title":"Pedido listo","message":"El pedido 123 fue surtido","module":"logistica"}'
+```
+
+Respuestas: `401` token ausente, inválido, vencido o distinto al guardado; `404` destinatario inexistente; `403` `scope` distinto de `tenant`.
+Ojo: el token dura 7 días y solo se renueva en el login (o con `POST /getNewTokenMicroservice` + guardarlo en `paraPreferencias2`); si vence, la aplicación debe volver a leerlo de la BD.
+**Limitación:** el mismo token viaja al navegador en el login (el front lo usa para los PDFs), así que estas rutas no deben exponerse más allá de lo necesario.
 
 ---
 
